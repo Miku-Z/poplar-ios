@@ -14,8 +14,9 @@ screen (image versions v8-v14 in NOTES.md):
                   crash-loops and Setup blocks on its CoreTelephony XPC)
   containers      /private/var/containers/{Bundle,Data/System,Shared/SystemGroup,Temp}
                   (on iOS they live on the data volume)
-  migration       LastSystemVersion so DataMigration does not run for an hour
-                  on every boot
+  migration       intentionally NOT pre-populated (gl5 recipe in ROOT-GL5.md:
+                  let datamigrator / migrationpluginwrapper build databases on
+                  first boot)
   audio           VirtualAudio HAL plug-in disabled (mediaserverd crash)
   MediaToolbox    StartRecorderServer=false (camera filter prewarm calls a
                   NULL OpenGL function without a GPU -> mediaserverd crash loop)
@@ -130,9 +131,8 @@ def main():
     containers(root)
     activation(root)
     audio(root)
-    merge_pref(root, 'com.apple.migration', {
-        'LastSystemVersion': BUILD,
-        'DMUserDataDisposition': {'SyntheticDidUpgrade': False, 'buildVersion': BUILD}})
+    # gl5 recipe (ios-xperia-xz1c/docs/ROOT-GL5.md): do NOT pre-populate
+    # com.apple.migration.plist so datamigrator initializes databases on first boot.
     merge_pref(root, 'com.apple.springboard', {
         'BKNoWatchdogs': True,
         'FBLaunchWatchdogExceptions': {'com.apple.purplebuddy': 100.0},
