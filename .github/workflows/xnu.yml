@@ -29,8 +29,8 @@ env:
 
 jobs:
   build-xnu:
-    # macos-14 provides Xcode 15.x whose iig matches xnu-8796.141.3 IORPC ABI
-    runs-on: macos-14
+    # macos-15 runner (macos-14 retired in 2026); prefer Xcode 15.x if present, else lowest installed Xcode
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - name: Checkout poplar-ios
