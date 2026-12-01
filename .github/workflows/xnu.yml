@@ -1,0 +1,123 @@
+name: Build Poplar XNU Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_config:
+        description: "XNU kernel config (DEVELOPMENT / RELEASE / DEBUG)"
+        default: "DEVELOPMENT"
+      keep_going:
+        description: "Pass -k to make to collect all errors in one run"
+        default: "false"
+  push:
+    branches: [main]
+    paths:
+      - "xnu/**"
+      - ".github/workflows/xnu.yml"
+
+concurrency:
+  group: poplar-xnu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LILAC_REPO: https://github.com/zenkernelsam/ios-xperia-xz1c.git
+  LILAC_SHA: 67eaec82893a7cf42848c331c8b01f4e913fca37
+  MACOS_VERSION: "13.5"
+  KERNEL_CONFIG: ${{ inputs.kernel_config || 'DEVELOPMENT' }}
+  ARCH_CONFIG: ARM64
+  MACHINE_CONFIG: SWEET
+
+jobs:
+  build-xnu:
+    # macos-14 provides Xcode 15.x whose iig matches xnu-8796.141.3 IORPC ABI
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: Checkout poplar-ios
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 15 & install build dependencies
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install jq gum bash cmake ninja
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
+          sudo chmod +x /usr/local/bin/xcodes
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_15*.app 2>/dev/null | sort -V | head -1)
+          if [ -z "$XC" ]; then
+            XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          fi
+          echo "Using Xcode: $XC"
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcrun --find iig
+
+      - name: Fetch pinned ios-xperia-xz1c base & prepare XNU 8796 sources
+        run: |
+          git init -q base-lilac
+          git -C base-lilac fetch -q --depth 1 "$LILAC_REPO" "$LILAC_SHA"
+          git -C base-lilac checkout -q --detach FETCH_HEAD
+          python3 base-lilac/tools/build/prepare_sources.py kernel
+
+      - name: Apply G8341 Poplar 1080x1920 overlay & ARMv8.0 no-LSE firehose flag
+        run: |
+          python3 xnu/apply_poplar_1080p.py base-lilac/build/dxb/xnu
+          # Ensure libfirehose_kernel avoids ARMv8.1 LSE instructions on Kryo 280 (ARMv8.0)
+          DXB="base-lilac/build/dxb"
+          printf 'OTHER_CFLAGS[arch=arm64] = $(inherited) -mcpu=cortex-a73+crypto\n' > "$DXB/firehose-armv8.0.xcconfig"
+          python3 - "$DXB/build.sh" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          s = p.read_text(encoding="utf-8")
+          # Skip re-applying upstream dxb patches since prepare_sources.py already applied lilac-current.patch
+          start = s.index("patches() {")
+          end = s.index("\nbuild_bootstrap_cmds()", start)
+          if "LILAC_RECONSTRUCTED_SOURCE" not in s[start:end]:
+              s = s[:start] + "patches() {\n    info 'LILAC_RECONSTRUCTED_SOURCE: pinned lilac+poplar patches already applied'\n}\n" + s[end:]
+          # Add ARMv8.0 xcconfig for libfirehose_kernel
+          old = 'VALID_ARCHS="x86_64 arm64e arm64"'
+          new = 'VALID_ARCHS="x86_64 arm64e arm64" -xcconfig "${WORK_DIR}/firehose-armv8.0.xcconfig"'
+          if old in s and "firehose-armv8.0.xcconfig" not in s:
+              s = s.replace(old, new, 1)
+          p.write_text(s, encoding="utf-8")
+          PY
+          git -C base-lilac/build/dxb/xnu diff > poplar-overlay.diff
+          ls -lh poplar-overlay.diff
+
+      - name: Build XNU kernel (DEVELOPMENT ARM64 SWEET -> Poplar 1080p)
+        working-directory: base-lilac/build/dxb
+        env:
+          MAKEFLAGS: ${{ inputs.keep_going == 'true' && '-k' || '' }}
+        run: |
+          bash build.sh 2>&1 | tee ../../xnu-build.log
+
+      - name: Collect kernel artifacts
+        if: always()
+        run: |
+          mkdir -p out
+          cp -f poplar-overlay.diff out/ || true
+          cp -f base-lilac/xnu-build.log out/ || true
+          find base-lilac/build/dxb/build -maxdepth 4 -name "kernel.*" -ls || true
+          for f in \
+            base-lilac/build/dxb/fakeroot/System/Library/Kernels/kernel.development.sweet \
+            base-lilac/build/dxb/build/xnu.obj/DEVELOPMENT_ARM64_SWEET/kernel.development \
+            base-lilac/build/dxb/build/xnu.sym/kernel.development.sweet; do
+            if [ -f "$f" ]; then
+              cp -f "$f" "out/$(basename "$f")"
+            fi
+          done
+          ls -lh out/
+          if [ -f out/kernel.development.sweet ]; then
+            shasum -a 256 out/kernel.development.sweet | tee out/kernel.sha256
+          fi
+
+      - name: Upload Poplar XNU kernel artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: poplar-xnu-kernel
+          path: out/
+          retention-days: 14

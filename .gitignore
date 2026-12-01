@@ -1,0 +1,9 @@
+out/
+dtb/
+shim/out/
+build/
+*.img
+*.dtb
+*.tgz
+*.simg
+*.ipsw
