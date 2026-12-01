@@ -25,7 +25,7 @@ done
 abs=$(aarch64-linux-gnu-readelf -r $C_OBJS | grep -c ABS64 || true)
 [ "$abs" = 0 ] || { echo "error: $abs absolute relocations in C objects" >&2; exit 1; }
 
-$CC $CFLAGS -static -T shim.ld -Wl,--build-id=none -Wl,--no-warn-rwx-segments -Wl,-N $OBJS -o out/shim.elf
+$CC $CFLAGS -static -T shim.ld -Wl,--build-id=none -Wl,-N $OBJS -o out/shim.elf
 $OBJCOPY -O binary out/shim.elf out/Image
 
 size=$(aarch64-linux-gnu-nm out/shim.elf | awk '$3=="_end"{print strtonum("0x"$1)}')
