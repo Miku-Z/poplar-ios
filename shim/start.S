@@ -1,6 +1,6 @@
 /*
- * sweet boot shim entry: arm64 Linux Image header so Qualcomm ABL treats
- * us like a kernel. ABL enters at EL1, MMU/D-cache off, x0 = DTB pointer.
+ * G8341 (poplar) boot shim entry: arm64 Linux Image header so Sony/Qualcomm ABL
+ * treats us like a kernel. ABL enters at EL1, MMU/D-cache off, x0 = DTB pointer.
  */
 	.section .text.head, "ax"
 	.globl _head
@@ -8,12 +8,12 @@ _head:
 	b	_start			/* code0 */
 	.long	0			/* code1 */
 	.quad	0			/* text_offset */
-	.quad	_end		/* image_size (linked at 0) */
+	.quad	_end			/* image_size (linked at 0) */
 	.quad	0xa			/* flags: LE, 4K pages, place anywhere */
 	.quad	0			/* res2 */
 	.quad	0			/* res3 */
 	.quad	0			/* res4 */
-	.ascii	"ARM\x64"	/* magic */
+	.ascii	"ARM\x64"		/* magic */
 	.long	0			/* res5 (PE offset) */
 
 	.text
@@ -55,12 +55,6 @@ secondary_entry:
 4:	wfe
 	b	4b
 
-/*
- * Exception vectors. Each slot stashes x29/x30, loads its slot number
- * and jumps to the common path, which saves x0-x28 and calls
- * exc_handler(slot, regs). IRQs return; everything else ends in the
- * on-screen panic.
- */
 .macro vent slot
 	.balign	0x80
 	stp	x29, x30, [sp, #-16]!
@@ -126,3 +120,118 @@ exc_common:
 	add	sp, sp, #(30 * 8)
 	ldp	x29, x30, [sp], #16
 	eret
+
+/*
+ * vectors2 — pre-VBAR exception table installed right before jumping into XNU.
+ * Dumps exception registers into IMEM (0x146bf780..0x146bf7ff) and spins for WDT.
+ */
+#define IMEM_DUMP	0x146bf780
+#define IMEM_RR		0x146bf764
+#define IMEM_RR_COOKIE	0x146bfb14
+
+.macro vent2 slot
+	.balign	0x80
+	mov	w9, #\slot
+	b	exc2_common
+.endm
+
+	.balign	0x800
+	.globl vectors2
+vectors2:
+	vent2 0
+	vent2 1
+	vent2 2
+	vent2 3
+	vent2 4
+	vent2 5
+	vent2 6
+	vent2 7
+	vent2 8
+	vent2 9
+	vent2 10
+	vent2 11
+	vent2 12
+	vent2 13
+	vent2 14
+	vent2 15
+
+exc2_common:
+	mov	w10, #(IMEM_DUMP & 0xffff)
+	movk	w10, #(IMEM_DUMP >> 16), lsl #16
+	str	w9, [x10]
+	mrs	x11, CurrentEL
+	str	w11, [x10, #4]
+	mov	x11, sp
+	str	x11, [x10, #8]
+	str	x30, [x10, #16]
+	stp	x0, x1, [x10, #0x40]
+	stp	x2, x3, [x10, #0x50]
+	stp	x4, x5, [x10, #0x60]
+	stp	x6, x7, [x10, #0x70]
+	mrs	x11, CurrentEL
+	cmp	x11, #8
+	b.eq	1f
+	mrs	x11, ESR_EL1
+	str	x11, [x10, #0x18]
+	mrs	x11, ELR_EL1
+	str	x11, [x10, #0x20]
+	mrs	x11, FAR_EL1
+	str	x11, [x10, #0x28]
+	mrs	x11, SPSR_EL1
+	str	x11, [x10, #0x30]
+	b	2f
+1:	mrs	x11, ESR_EL2
+	str	x11, [x10, #0x18]
+	mrs	x11, ELR_EL2
+	str	x11, [x10, #0x20]
+	mrs	x11, FAR_EL2
+	str	x11, [x10, #0x28]
+	mrs	x11, SPSR_EL2
+	str	x11, [x10, #0x30]
+2:	mov	w11, #0xf000
+	orr	w11, w11, w9
+	movk	w11, #0x7766, lsl #16
+	str	w11, [x10, #0x38]
+	mov	w12, #(IMEM_RR & 0xffff)
+	movk	w12, #(IMEM_RR >> 16), lsl #16
+	str	w11, [x12]
+	mov	w12, #(IMEM_RR_COOKIE & 0xffff)
+	movk	w12, #(IMEM_RR_COOKIE >> 16), lsl #16
+	mov	w11, #0xd00d
+	movk	w11, #0xdead, lsl #16
+	str	w11, [x12]
+	dsb	sy
+	isb
+3:	wfe
+	b	3b
+
+	.balign	64
+	.globl	hios_return_stub
+hios_return_stub:
+	msr	daifset, #0xf
+	mrs	x9, sctlr_el1
+	bic	x9, x9, #1
+	msr	sctlr_el1, x9
+	isb
+	mov	w10, #(0x146bf800 & 0xffff)
+	movk	w10, #(0x146bf800 >> 16), lsl #16
+	stp	x0, x1, [x10, #0x00]
+	stp	x2, x3, [x10, #0x10]
+	stp	x4, x5, [x10, #0x20]
+	stp	x6, x7, [x10, #0x30]
+	mov	w11, #0xe700
+	orr	w11, w11, w2, lsl #4
+	movk	w11, #0x7766, lsl #16
+	str	w11, [x10, #0x40]
+	mov	w12, #(IMEM_RR & 0xffff)
+	movk	w12, #(IMEM_RR >> 16), lsl #16
+	str	w11, [x12]
+	mov	w12, #(IMEM_RR_COOKIE & 0xffff)
+	movk	w12, #(IMEM_RR_COOKIE >> 16), lsl #16
+	mov	w11, #0xd00d
+	movk	w11, #0xdead, lsl #16
+	str	w11, [x12]
+	dsb	sy
+	isb
+4:	wfe
+	b	4b

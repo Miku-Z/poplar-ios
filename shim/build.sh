@@ -8,9 +8,10 @@ DTB="${DTB:-../dtb/boot_appended.dtb}"
 
 CFLAGS="-O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra"
 [ "${STAGE1_PROBE:-0}" = 1 ] && CFLAGS="$CFLAGS -DSTAGE1_PROBE"
+[ "${POSTMORTEM_DUMP:-0}" = 1 ] && CFLAGS="$CFLAGS -DPOSTMORTEM_DUMP"
 
 mkdir -p out
-SRCS="start.S shim.c console.c mmu.c fdt.c loader.c ufs.c inflate.c wdt.c"
+SRCS="start.S shim.c console.c mmu.c fdt.c loader.c ufs.c wdt.c spmi.c"
 OBJS=""
 C_OBJS=""
 for f in $SRCS; do
@@ -44,7 +45,7 @@ fi
 gzip -9 -n -c out/Image > out/Image.gz
 cat out/Image.gz "$DTB" > out/Image.gz-dtb
 
-OUT_IMG="out/shim-boot.img"
+OUT_IMG="${OUT_IMG:-out/shim-boot.img}"
 [ "${STAGE1_PROBE:-0}" = 1 ] && OUT_IMG="out/poplar-stage1-probe.img"
 
 mkbootimg --header_version 0 --kernel out/Image.gz-dtb --ramdisk out/ramdisk.bin \

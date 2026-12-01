@@ -118,6 +118,45 @@ PATCHES = [
             ),
         ],
     ),
+    (
+        "iokit/Kernel/IOUserServer.cpp",
+        [
+            # lilac-current.patch includes 0090 (Xcode 26 iig-440 IORPC.kernelContent).
+            # When compiled with Xcode 15 (iig-286) on CI, generated stubs leave
+            # rpc.kernelContent == NULL, causing IOUserServer.cpp:6091 assert!
+            # Fall back cleanly to IORPCMessageFromMach when kernelContent is NULL.
+            (
+                "\tassert(rpc.sendSize >= (sizeof(IORPCMessageMach) + sizeof(IORPCMessage)));\n"
+                "\tmessage = rpc.kernelContent;\n"
+                "\tif (!message) {",
+                "\tassert(rpc.sendSize >= (sizeof(IORPCMessageMach) + sizeof(IORPCMessage)));\n"
+                "\tmessage = rpc.kernelContent ? rpc.kernelContent : IORPCMessageFromMach(rpc.message, false);\n"
+                "\tif (!message) {",
+            ),
+            (
+                "\tIOReturn       ret;\n"
+                "\tIORPCMessage * message;\n"
+                "\n"
+                "\tmessage = rpc.kernelContent;\n"
+                "\tif (!message) {",
+                "\tIOReturn       ret;\n"
+                "\tIORPCMessage * message;\n"
+                "\n"
+                "\tmessage = rpc.kernelContent ? rpc.kernelContent : IORPCMessageFromMach(rpc.message, false);\n"
+                "\tif (!message) {",
+            ),
+            (
+                "\tassert(sendSize >= (sizeof(IORPCMessageMach) + sizeof(IORPCMessage)));\n"
+                "\n"
+                "\tmessage = rpc.kernelContent;\n"
+                "\tif (!message) {",
+                "\tassert(sendSize >= (sizeof(IORPCMessageMach) + sizeof(IORPCMessage)));\n"
+                "\n"
+                "\tmessage = rpc.kernelContent ? rpc.kernelContent : IORPCMessageFromMach(mach, false);\n"
+                "\tif (!message) {",
+            ),
+        ],
+    ),
 ]
 
 
