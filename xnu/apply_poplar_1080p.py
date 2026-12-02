@@ -184,8 +184,8 @@ PATCHES = [
     (
         "bsd/dev/BootEvidenceUtils.h",
         [
-            # Vectorize sweet_pack_bgr24 to 4 pixels -> 3x 32-bit aligned stores to WC VRAM
-            # (10x-15x faster than 6.2M single-byte stores on 1080x1920).
+            # Vectorize sweet_pack_bgr24 to 8 pixels -> 3x 64-bit aligned stores to WC VRAM
+            # (maximum ARM64 Write-Combine burst throughput on 1080x1920, 1080 % 8 == 0).
             (
                 "    for (uint32_t y = 0; y < h; ++y) {\n"
                 "        const uint8_t *s = src + (uint64_t)y * ss;\n"
@@ -194,20 +194,43 @@ PATCHES = [
                 "    }",
                 "    for (uint32_t y = 0; y < h; ++y) {\n"
                 "        const uint32_t *s32 = (const uint32_t *)(const void *)(src + (uint64_t)y * ss);\n"
-                "        uint32_t *d32 = (uint32_t *)(void *)(dst + (uint64_t)y * ds);\n"
+                "        uint8_t *dp = dst + (uint64_t)y * ds;\n"
                 "        uint32_t x = 0;\n"
-                "        for (; x + 4 <= w; x += 4) {\n"
-                "            uint32_t p0 = s32[0], p1 = s32[1], p2 = s32[2], p3 = s32[3];\n"
-                "            d32[0] = (p0 & 0x00ffffffu) | (p1 << 24);\n"
-                "            d32[1] = ((p1 >> 8) & 0x0000ffffu) | ((p2 & 0x0000ffffu) << 16);\n"
-                "            d32[2] = ((p2 >> 16) & 0x000000ffu) | (p3 << 8);\n"
-                "            s32 += 4;\n"
-                "            d32 += 3;\n"
+                "        if (((uintptr_t)dp & 7u) == 0u) {\n"
+                "            uint64_t *d64 = (uint64_t *)(void *)dp;\n"
+                "            for (; x + 8 <= w; x += 8) {\n"
+                "                uint64_t p0 = s32[0], p1 = s32[1], p2 = s32[2], p3 = s32[3];\n"
+                "                uint64_t p4 = s32[4], p5 = s32[5], p6 = s32[6], p7 = s32[7];\n"
+                "                d64[0] = (p0 & 0xffffffull) | ((p1 & 0xffffffull) << 24) | ((p2 & 0xffffull) << 48);\n"
+                "                d64[1] = ((p2 >> 16) & 0xffull) | ((p3 & 0xffffffull) << 8) | ((p4 & 0xffffffull) << 32) | ((p5 & 0xffull) << 56);\n"
+                "                d64[2] = ((p5 >> 8) & 0xffffull) | ((p6 & 0xffffffull) << 16) | ((p7 & 0xffffffull) << 40);\n"
+                "                s32 += 8;\n"
+                "                d64 += 3;\n"
+                "            }\n"
+                "            dp = (uint8_t *)d64;\n"
                 "        }\n"
                 "        const uint8_t *s = (const uint8_t *)s32;\n"
-                "        uint8_t *d = (uint8_t *)d32;\n"
-                "        for (; x < w; ++x) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; s += 4; d += 3; }\n"
+                "        for (; x < w; ++x) { dp[0] = s[0]; dp[1] = s[1]; dp[2] = s[2]; s += 4; dp += 3; }\n"
                 "    }",
+            ),
+        ],
+    ),
+    (
+        "iokit/Kernel/arm/SweetKeyStore.cpp",
+        [
+            # Rate-limit hot SWEET AKS IOLog (~100 lines/sec during UI interaction).
+            (
+                "\tchar name[32];\n"
+                "\tproc_selfname(name, sizeof(name));\n"
+                "\tIOLog(\"SWEET AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\\n\", name, selector,\n"
+                "\t    arg0, in_scalars, in_struct, out_scalars, out_struct, ret);",
+                "\tstatic uint32_t aks_logged;\n"
+                "\tif (aks_logged++ < 16) {\n"
+                "\t\tchar name[32];\n"
+                "\t\tproc_selfname(name, sizeof(name));\n"
+                "\t\tIOLog(\"SWEET AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\\n\", name, selector,\n"
+                "\t\t    arg0, in_scalars, in_struct, out_scalars, out_struct, ret);\n"
+                "\t}",
             ),
         ],
     ),
@@ -217,7 +240,7 @@ PATCHES = [
             # Keep b3a8/w30r metadata untouched so backboardd's swapchain pool reuses
             # 2-3 surfaces instead of thrashing 77x/12s (sweetgl + SweetFramebuffer
             # now accept b3a8/w30r natively as linear BGRA8).
-            # Silence 2,000+ lines/sec IOLog serial storm from hot backboardd sel6 / create failures.
+            # Silence hot IOLog serial storms from backboardd sel6 / sel 5,9,27,34 / create.
             (
                 "\tif (ret != kIOReturnSuccess || sweet_surface_creates_logged < 64) {",
                 "\tif (sweet_surface_creates_logged < 24) {",
@@ -231,6 +254,13 @@ PATCHES = [
                 "\t\t\tIOLog(\"SWEET SURF: sel6 id=%u port=%#x in=%u -> %#x\\n\",\n"
                 "\t\t\t    (uint32_t)arg0, name, args->scalarInputCount,\n"
                 "\t\t\t    name != 0 ? kIOReturnSuccess : kIOReturnNotFound);",
+            ),
+            (
+                "\t\tif (selector == 5 || selector == 9 || selector == 27 || selector == 34) {\n"
+                "\t\t\tIOLog(\"SWEET SURF: sel %u in=%u a0=%#llx a1=%#llx inbytes=%u\\n\",",
+                "\t\tstatic uint32_t sel_misc_logged;\n"
+                "\t\tif ((selector == 5 || selector == 9 || selector == 27 || selector == 34) && sel_misc_logged++ < 8) {\n"
+                "\t\t\tIOLog(\"SWEET SURF: sel %u in=%u a0=%#llx a1=%#llx inbytes=%u\\n\",",
             ),
         ],
     ),
