@@ -207,6 +207,15 @@ PATCHES = [
                 "\t\tIOLog(\"SWEET FB: preserve RGB888 boot scan pa=%#llx stride=%u kick=%d\\n\",fPhys,fRowBytes,fKick);",
                 "\t\tIOLog(\"SWEET FB: preserve RGB888 boot scan pa=%#llx stride=%u kick=%d direct=%d\\n\",fPhys,fRowBytes,fKick,fDirectMode);",
             ),
+            # Forward-declare sweet_fb_swap_count above vsyncFired so the 5s profiler can read it.
+            (
+                "static uint64_t sweet_fb_swap_count;\n",
+                "/* sweet_fb_swap_count moved above vsyncFired */\n",
+            ),
+            (
+                "void\nAppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)",
+                "static uint64_t sweet_fb_swap_count;\n\nvoid\nAppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)",
+            ),
             # 5-second microsecond profiler for vsync rate, swap rate, and present() duration.
             (
                 "\tif (rec != NULL) {\n"
