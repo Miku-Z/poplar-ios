@@ -57,6 +57,12 @@ jobs:
           assert old in s, "missing min-version flag in build_gles.py"
           p.write_text(s.replace(old, new, 1))
           print("Patched build_gles.py with -D_DARWIN_C_SOURCE for Xcode 16 / iOS 18 SDK")
+
+          g = Path("base-lilac/tools/build/build_geocompat_trial.py")
+          gs = g.read_text()
+          gs = gs.replace("'clang++','-O1'", "'clang++','-std=c++20','-O1'", 2)
+          g.write_text(gs)
+          print("Patched build_geocompat_trial.py with -std=c++20 for Xcode 16")
           PY
 
       - name: Build Mesa 24.3.4 Freedreno FD540 GLES
