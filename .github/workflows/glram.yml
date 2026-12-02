@@ -64,6 +64,34 @@ jobs:
           gs = gs.replace("'clang++',", "'clang++','-std=c++20',")
           g.write_text(gs)
           print("Patched build_geocompat_trial.py (both host & ios clang++ calls) with -std=c++20")
+
+          eagl = Path("base-lilac/gpu/sweetgl/eagl.c")
+          es = eagl.read_text()
+          old_sf = "\tcase 'BGRA':\n\t\t*internalformat = GL_RGBA8;\n\t\treturn PIPE_FORMAT_B8G8R8A8_UNORM;"
+          new_sf = "\tcase 'BGRA':\n\tcase 'b3a8':\n\tcase 'w30r':\n\t\t*internalformat = GL_RGBA8;\n\t\treturn PIPE_FORMAT_B8G8R8A8_UNORM;"
+          assert es.count(old_sf) == 1, "missing BGRA case in surface_format"
+          es = es.replace(old_sf, new_sf, 1)
+
+          old_uf = "\tcase 'BGRA': *format = GL_BGRA_EXT; break;"
+          new_uf = "\tcase 'BGRA':\n\tcase 'b3a8':\n\tcase 'w30r': *format = GL_BGRA_EXT; break;"
+          assert es.count(old_uf) == 1, "missing BGRA case in upload_format"
+          es = es.replace(old_uf, new_uf, 1)
+
+          old_multi = "\tbool multi = IOSurfaceGetPlaneCount(s) > 1 || plane != 0;   /* ponytail: YUV surfaces not yet */"
+          new_multi = (
+              "\tbool b3a8_linear = (fourcc == 'b3a8' || fourcc == 'w30r') && plane == 0;\n"
+              "\tif (b3a8_linear) {\n"
+              "\t\tw = IOSurfaceGetWidth(s);\n"
+              "\t\th = IOSurfaceGetHeight(s);\n"
+              "\t\tpitch = IOSurfaceGetBytesPerRow(s);\n"
+              "\t\tif (pitch == 0) pitch = ((w * 4u) + 63u) & ~63u;\n"
+              "\t}\n"
+              "\tbool multi = !b3a8_linear && (IOSurfaceGetPlaneCount(s) > 1 || plane != 0);"
+          )
+          assert es.count(old_multi) == 1, "missing multi check in bind_surface_storage"
+          es = es.replace(old_multi, new_multi, 1)
+          eagl.write_text(es)
+          print("Patched eagl.c to accept b3a8/w30r natively as linear BGRA8 (zero swapchain thrashing)")
           PY
 
       - name: Build Mesa 24.3.4 Freedreno FD540 GLES
