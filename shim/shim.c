@@ -490,6 +490,7 @@ void shim_main(uint64_t dtb)
 		 "mmfr0=", (uint32_t)rsr("id_aa64mmfr0_el1"));
 	con_skip();
 
+	con_str("GPU", "stage6 Adreno 540 probe runs in loader");
 	gic_prepare_smp();
 	const char *why = loader_boot(dtb);
 	con_str("LOADER", why);

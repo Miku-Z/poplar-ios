@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include "console.h"
 #include "fdt.h"
+#include "gpu.h"
 #include "loader.h"
 #include "wdt.h"
 
@@ -149,6 +150,10 @@ const char *loader_boot(uintptr_t dtb)
 		ba->CommandLine[i] = p->cmdline[i];
 	ba->memSizeActual = p->mem_size;
 	con_hex2("BOOTARG", "pa4k=", (uint32_t)(ba_pa >> 12), "top4k=", (uint32_t)(top >> 12));
+
+	/* Platform-stage Adreno 540 handoff, gated inside gpu.c by shimgpu=1
+	 * or any sweetgpu=/sweetgpuplan= boot argument. */
+	shim_gpu_probe(p, adt_pa);
 
 	uintptr_t entry_pa = p->entry_va + pa_of_va_base;
 	con_hex("JUMP", entry_pa);

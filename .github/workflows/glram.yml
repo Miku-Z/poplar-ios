@@ -1,0 +1,100 @@
+name: Build Poplar GL-RAM-Z
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: poplar-glram-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LILAC_REPO: https://github.com/zenkernelsam/ios-xperia-xz1c.git
+  LILAC_SHA: 67eaec82893a7cf42848c331c8b01f4e913fca37
+
+jobs:
+  build-glram:
+    # macos-15 keeps a full Xcode/iphoneOS SDK; macos-14 is retired in 2026.
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Checkout poplar-ios
+        uses: actions/checkout@v4
+
+      - name: Fetch pinned ios-xperia-xz1c base
+        run: |
+          git init -q base-lilac
+          git -C base-lilac fetch -q --depth 1 "$LILAC_REPO" "$LILAC_SHA"
+          git -C base-lilac checkout -q --detach FETCH_HEAD
+
+      - name: Select Xcode & install Mesa build dependencies
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew install bison flex cmake ninja pkg-config
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
+          sudo chmod +x /usr/local/bin/xcodes
+          sw_vers
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_15*.app 2>/dev/null | sort -V | head -1)
+          if [ -z "$XC" ]; then
+            XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          fi
+          echo "Using Xcode: $XC"
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Apply poplar geocompat (360x640 pt / 1080x1920 @3x)
+        run: |
+          python3 gpu/apply_poplar_geocompat.py base-lilac
+          grep -n "1080\|1920" base-lilac/gpu/geocompat/geocompat.mm
+
+      - name: Build Mesa 24.3.4 Freedreno FD540 GLES
+        working-directory: base-lilac
+        run: |
+          python3 tools/build/build_gles.py \
+            --mesa-build build/glram/mesa \
+            --frontend-output build/glram/frontend
+          ls -lh build/glram/frontend
+
+      - name: Build and host-test georead.dylib
+        working-directory: base-lilac
+        run: |
+          python3 tools/build/build_geocompat_trial.py --output build/geocompat
+          ls -lh build/geocompat
+
+      - name: Package GL-RAM-Z compressed HFS image
+        working-directory: base-lilac
+        run: |
+          python3 tools/build/package_glram.py \
+            --frontend build/glram/frontend \
+            --output build/glram/ram
+          shasum -a 256 build/glram/ram/glram.zblob build/glram/ram/glram.raw
+
+      - name: Collect GL-RAM-Z outputs
+        if: always()
+        run: |
+          mkdir -p out/glram-z
+          for f in glram.zblob glram.raw glram.dmg manifest.json \
+                   sweetgl.dylib libglapi.0.dylib georead.dylib; do
+            [ -f "base-lilac/build/glram/ram/$f" ] && cp -f "base-lilac/build/glram/ram/$f" out/glram-z/ || true
+          done
+          [ -f base-lilac/build/geocompat/manifest.json ] && \
+            cp -f base-lilac/build/geocompat/manifest.json out/glram-z/geocompat-manifest.json || true
+          [ -f base-lilac/build/geocompat/host-test.log ] && \
+            cp -f base-lilac/build/geocompat/host-test.log out/glram-z/ || true
+          [ -f base-lilac/build/glram/frontend/manifest.json ] && \
+            cp -f base-lilac/build/glram/frontend/manifest.json out/glram-z/frontend-manifest.json || true
+          ls -lh out/glram-z || true
+          if [ -f out/glram-z/glram.zblob ]; then
+            shasum -a 256 out/glram-z/* > out/glram-z/SHA256SUMS || true
+          fi
+
+      - name: Upload GL-RAM-Z artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: poplar-glram-z
+          path: out/glram-z/
+          if-no-files-found: warn
+          retention-days: 14

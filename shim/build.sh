@@ -11,7 +11,7 @@ CFLAGS="-O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align
 [ "${POSTMORTEM_DUMP:-0}" = 1 ] && CFLAGS="$CFLAGS -DPOSTMORTEM_DUMP"
 
 mkdir -p out
-SRCS="start.S shim.c console.c mmu.c fdt.c loader.c ufs.c wdt.c spmi.c"
+SRCS="start.S shim.c console.c mmu.c fdt.c loader.c ufs.c wdt.c spmi.c gpu.c"
 OBJS=""
 C_OBJS=""
 for f in $SRCS; do
