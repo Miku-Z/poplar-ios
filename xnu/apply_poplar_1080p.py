@@ -83,7 +83,11 @@ PATCHES = [
             ),
             (
                 "\tsweet_beacon_cell(0, 0, 720, 1280, 0x00ff00ffu);",
-                "\tsweet_beacon_cell(0, 0, 1080, 1920, 0x00ff00ffu);",
+                "\t/* Disabled on G8341 1080p BGR888: 4 MiB beacon map faults past row 1456 */",
+            ),
+            (
+                "sweet_beacon_cell(int x, int y, int w, int h, uint32_t color)\n{",
+                "sweet_beacon_cell(int x, int y, int w, int h, uint32_t color)\n{\n\t(void)x; (void)y; (void)w; (void)h; (void)color;\n\treturn;",
             ),
         ],
     ),
