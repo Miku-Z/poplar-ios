@@ -120,6 +120,90 @@ PATCHES = [
                 "\t\t\t\tfVig0[0x14 / 4] = 0x96000000u;\n"
                 "\t\t\t\tfVig0[0x24 / 4] = 1080u * 4u;",
             ),
+            # Fuse full-screen 1:1 bootscan blit directly from GPU BGRA surface -> WC VRAM
+            # (eliminating 8.3 MB fRgbScratch double-copy + 6.2 MB dcache clean on WC memory).
+            (
+                "\tbool wrote = false;\n",
+                "\tbool wrote = false;\n"
+                "\tbool directPacked = false;\n",
+            ),
+            (
+                "\t\tif (s->pixelFormat == SWEET_FB_FORMAT_BGRA || rgba || s->pixelFormat == 0) {\n"
+                "\t\t\twrote |= sweet_fb_blit((const uint8_t *)(src + s->offset), s->width, s->height,\n"
+                "\t\t\t    s->bytesPerRow, rgba, fBootScan ? fRgbScratch : (uint8_t *)fPixels, fWidth, fHeight, fBootScan ? fSurfRowBytes : fRowBytes,\n"
+                "\t\t\t    sr, dr, fXform, fFilter, fXmap, fYmap) != 0;\n"
+                "\t\t}\n"
+                "\t\tstatic unsigned logged;\n"
+                "\t\tif (logged++ < 4)\n"
+                "\t\t\tIOLog(\"SWEET FB: blit %u %ux%u -> %ux%u stride=%u filter=%d rgba=%d\\n\",\n"
+                "\t\t\t    id, s->width, s->height, fWidth, fHeight, fRowBytes, fFilter, rgba);\n"
+                "\t\ts->release();\n"
+                "\t}\n"
+                "\tif (wrote) {\n"
+                "\t\tif (fBootScan) sweet_pack_bgr24(fRgbScratch,fSurfRowBytes,(uint8_t *)fPixels,fRowBytes,fWidth,fHeight);\n"
+                "\t\tstatic unsigned commits;\n"
+                "\t\tif (commits++<4) scanState(\"cpu-commit\");\n"
+                "\t\tflush_dcache64((addr64_t)fPixels, (unsigned)((uint64_t)fHeight * fRowBytes), FALSE);\n"
+                "\t\tscanFrom(fBootSrc, fBootStride);\n"
+                "\t}",
+                "\t\tif (s->pixelFormat == SWEET_FB_FORMAT_BGRA || rgba || s->pixelFormat == 0) {\n"
+                "\t\t\tif (fBootScan && !rgba && fXform == 0 &&\n"
+                "\t\t\t    sr.x == 0 && sr.y == 0 && (uint32_t)sr.w == fWidth && (uint32_t)sr.h == fHeight &&\n"
+                "\t\t\t    dr.x == 0 && dr.y == 0 && (uint32_t)dr.w == fWidth && (uint32_t)dr.h == fHeight) {\n"
+                "\t\t\t\twrote |= sweet_pack_bgr24((const uint8_t *)(src + s->offset), s->bytesPerRow,\n"
+                "\t\t\t\t    (uint8_t *)fPixels, fRowBytes, fWidth, fHeight) != 0;\n"
+                "\t\t\t\tdirectPacked = true;\n"
+                "\t\t\t} else {\n"
+                "\t\t\t\twrote |= sweet_fb_blit((const uint8_t *)(src + s->offset), s->width, s->height,\n"
+                "\t\t\t\t    s->bytesPerRow, rgba, fBootScan ? fRgbScratch : (uint8_t *)fPixels, fWidth, fHeight, fBootScan ? fSurfRowBytes : fRowBytes,\n"
+                "\t\t\t\t    sr, dr, fXform, fFilter, fXmap, fYmap) != 0;\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\tstatic unsigned logged;\n"
+                "\t\tif (logged++ < 4)\n"
+                "\t\t\tIOLog(\"SWEET FB: blit %u %ux%u -> %ux%u stride=%u filter=%d rgba=%d fast=%d\\n\",\n"
+                "\t\t\t    id, s->width, s->height, fWidth, fHeight, fRowBytes, fFilter, rgba, (int)directPacked);\n"
+                "\t\ts->release();\n"
+                "\t}\n"
+                "\tif (wrote) {\n"
+                "\t\tif (fBootScan && !directPacked) sweet_pack_bgr24(fRgbScratch,fSurfRowBytes,(uint8_t *)fPixels,fRowBytes,fWidth,fHeight);\n"
+                "\t\tstatic unsigned commits;\n"
+                "\t\tif (commits++<4) scanState(\"cpu-commit\");\n"
+                "\t\tif (fBootScan) __asm__ volatile(\"dsb sy\" ::: \"memory\");\n"
+                "\t\telse flush_dcache64((addr64_t)fPixels, (unsigned)((uint64_t)fHeight * fRowBytes), FALSE);\n"
+                "\t\tscanFrom(fBootSrc, fBootStride);\n"
+                "\t}",
+            ),
+        ],
+    ),
+    (
+        "bsd/dev/BootEvidenceUtils.h",
+        [
+            # Vectorize sweet_pack_bgr24 to 4 pixels -> 3x 32-bit aligned stores to WC VRAM
+            # (10x-15x faster than 6.2M single-byte stores on 1080x1920).
+            (
+                "    for (uint32_t y = 0; y < h; ++y) {\n"
+                "        const uint8_t *s = src + (uint64_t)y * ss;\n"
+                "        uint8_t *d = dst + (uint64_t)y * ds;\n"
+                "        for (uint32_t x = 0; x < w; ++x) { d[3*x] = s[4*x]; d[3*x+1] = s[4*x+1]; d[3*x+2] = s[4*x+2]; }\n"
+                "    }",
+                "    for (uint32_t y = 0; y < h; ++y) {\n"
+                "        const uint32_t *s32 = (const uint32_t *)(const void *)(src + (uint64_t)y * ss);\n"
+                "        uint32_t *d32 = (uint32_t *)(void *)(dst + (uint64_t)y * ds);\n"
+                "        uint32_t x = 0;\n"
+                "        for (; x + 4 <= w; x += 4) {\n"
+                "            uint32_t p0 = s32[0], p1 = s32[1], p2 = s32[2], p3 = s32[3];\n"
+                "            d32[0] = (p0 & 0x00ffffffu) | (p1 << 24);\n"
+                "            d32[1] = ((p1 >> 8) & 0x0000ffffu) | ((p2 & 0x0000ffffu) << 16);\n"
+                "            d32[2] = ((p2 >> 16) & 0x000000ffu) | (p3 << 8);\n"
+                "            s32 += 4;\n"
+                "            d32 += 3;\n"
+                "        }\n"
+                "        const uint8_t *s = (const uint8_t *)s32;\n"
+                "        uint8_t *d = (uint8_t *)d32;\n"
+                "        for (; x < w; ++x) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; s += 4; d += 3; }\n"
+                "    }",
+            ),
         ],
     ),
     (
@@ -155,8 +239,10 @@ PATCHES = [
                 "\t    s->pixelFormat == 0x26343061u || s->pixelFormat == 0x62333072u ||\n"
                 "\t    s->pixelFormat == 0x62343061u);\n"
                 "\tif (downgrade_bgra) {\n"
-                "\t\tIOLog(\"SWEET SURF: downgrade fmt %#x -> BGRA (%ux%u)\\n\",\n"
-                "\t\t    s->pixelFormat, s->width, s->height);\n"
+                "\t\tstatic uint32_t downgrade_logged;\n"
+                "\t\tif (downgrade_logged++ < 8)\n"
+                "\t\t\tIOLog(\"SWEET SURF: downgrade fmt %#x -> BGRA (%ux%u)\\n\",\n"
+                "\t\t\t    s->pixelFormat, s->width, s->height);\n"
                 "\t\ts->pixelFormat = 0x42475241u;\n"
                 "\t\ts->bytesPerElement = 4;\n"
                 "\t\ts->elementWidth = 1;\n"
@@ -178,6 +264,21 @@ PATCHES = [
                 "\tend = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);\n"
                 "\n"
                 "\tOSArray *planes = downgrade_bgra ? NULL : OSDynamicCast(OSArray, props->getObject(\"IOSurfacePlaneInfo\"));",
+            ),
+            # Silence 2,000+ lines/sec IOLog serial storm from hot backboardd sel6 / create failures.
+            (
+                "\tif (ret != kIOReturnSuccess || sweet_surface_creates_logged < 64) {",
+                "\tif (sweet_surface_creates_logged < 24) {",
+            ),
+            (
+                "\t\tIOLog(\"SWEET SURF: sel6 id=%u port=%#x in=%u -> %#x\\n\",\n"
+                "\t\t    (uint32_t)arg0, name, args->scalarInputCount,\n"
+                "\t\t    name != 0 ? kIOReturnSuccess : kIOReturnNotFound);",
+                "\t\tstatic uint32_t sel6_logged;\n"
+                "\t\tif (sel6_logged++ < 8)\n"
+                "\t\t\tIOLog(\"SWEET SURF: sel6 id=%u port=%#x in=%u -> %#x\\n\",\n"
+                "\t\t\t    (uint32_t)arg0, name, args->scalarInputCount,\n"
+                "\t\t\t    name != 0 ? kIOReturnSuccess : kIOReturnNotFound);",
             ),
         ],
     ),
