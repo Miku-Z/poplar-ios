@@ -48,6 +48,16 @@ jobs:
         run: |
           python3 gpu/apply_poplar_geocompat.py base-lilac
           grep -n "1080\|1920" base-lilac/gpu/geocompat/geocompat.mm
+          python3 - << 'PY'
+          from pathlib import Path
+          p = Path("base-lilac/tools/build/build_gles.py")
+          s = p.read_text()
+          old = "'-miphoneos-version-min=16.0'"
+          new = "'-miphoneos-version-min=16.0','-D_DARWIN_C_SOURCE'"
+          assert old in s, "missing min-version flag in build_gles.py"
+          p.write_text(s.replace(old, new, 1))
+          print("Patched build_gles.py with -D_DARWIN_C_SOURCE for Xcode 16 / iOS 18 SDK")
+          PY
 
       - name: Build Mesa 24.3.4 Freedreno FD540 GLES
         working-directory: base-lilac
