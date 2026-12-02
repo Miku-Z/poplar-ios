@@ -60,9 +60,10 @@ jobs:
 
           g = Path("base-lilac/tools/build/build_geocompat_trial.py")
           gs = g.read_text()
-          gs = gs.replace("'clang++','-O1'", "'clang++','-std=c++20','-O1'", 2)
+          assert gs.count("'clang++',") == 2, "expected 2 clang++ calls"
+          gs = gs.replace("'clang++',", "'clang++','-std=c++20',")
           g.write_text(gs)
-          print("Patched build_geocompat_trial.py with -std=c++20 for Xcode 16")
+          print("Patched build_geocompat_trial.py (both host & ios clang++ calls) with -std=c++20")
           PY
 
       - name: Build Mesa 24.3.4 Freedreno FD540 GLES
