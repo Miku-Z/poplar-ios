@@ -120,6 +120,86 @@ PATCHES = [
                 "\t\t\t\tfVig0[0x14 / 4] = 0x96000000u;\n"
                 "\t\t\t\tfVig0[0x24 / 4] = 1080u * 4u;",
             ),
+            # Publish IOMFBDisplayRefresh (60 Hz) + DisplayWidth/Height + DPTimingModeId
+            # (matching MiniIOMobileFramebuffer.cpp) so CoreAnimation/backboardd knows
+            # the display is 60 Hz instead of falling back to a ~120ms timer.
+            (
+                "\tsetProperty(kIOUserClientClassKey, \"IOMobileFramebufferUserClient\");\n"
+                "\tsetProperty(\"external\", false);\n"
+                "\tsetProperty(\"DisplayPipePlaneBaseAlignment\", 64ULL, 32);\n"
+                "\tregisterService();",
+                "\tsetProperty(kIOUserClientClassKey, \"IOMobileFramebufferUserClient\");\n"
+                "\tsetProperty(\"external\", false);\n"
+                "\tsetProperty(\"DisplayPipePlaneBaseAlignment\", 64ULL, 32);\n"
+                "\tsetProperty(\"DisplayWidth\", (uint64_t)fLogicalW, 32);\n"
+                "\tsetProperty(\"DisplayHeight\", (uint64_t)fLogicalH, 32);\n"
+                "\tsetProperty(\"DPTimingModeId\", 1ULL, 32);\n"
+                "\t{\n"
+                "\t\tOSDictionary *refresh = OSDictionary::withCapacity(6);\n"
+                "\t\tif (refresh != NULL) {\n"
+                "\t\t\tuint32_t effHz = 60 / fFlushTicks;\n"
+                "\t\t\tif (effHz == 0) effHz = 60;\n"
+                "\t\t\tuint64_t intervalQ32 = (1ULL << 32) / effHz;\n"
+                "\t\t\tuint64_t frameTicks = fVsyncInterval * fFlushTicks;\n"
+                "\t\t\tOSNumber *n;\n"
+                "\t\t\tif ((n = OSNumber::withNumber(intervalQ32, 64)) != NULL) {\n"
+                "\t\t\t\trefresh->setObject(\"displayMinRefreshInterval\", n);\n"
+                "\t\t\t\trefresh->setObject(\"displayMaxRefreshInterval\", n);\n"
+                "\t\t\t\tn->release();\n"
+                "\t\t\t}\n"
+                "\t\t\tif ((n = OSNumber::withNumber(frameTicks, 64)) != NULL) {\n"
+                "\t\t\t\trefresh->setObject(\"displayMinRefreshIntervalMachTime\", n);\n"
+                "\t\t\t\trefresh->setObject(\"displayMaxRefreshIntervalMachTime\", n);\n"
+                "\t\t\t\tn->release();\n"
+                "\t\t\t}\n"
+                "\t\t\tif ((n = OSNumber::withNumber(0ULL, 64)) != NULL) {\n"
+                "\t\t\t\trefresh->setObject(\"displayRefreshStep\", n);\n"
+                "\t\t\t\trefresh->setObject(\"displayRefreshStepMachTime\", n);\n"
+                "\t\t\t\tn->release();\n"
+                "\t\t\t}\n"
+                "\t\t\tsetProperty(\"IOMFBDisplayRefresh\", refresh);\n"
+                "\t\t\trefresh->release();\n"
+                "\t\t}\n"
+                "\t}\n"
+                "\tregisterService();",
+            ),
+            # Implement sel 77 (GetCurrentAbsoluteTime) and sel 79 block 0x40 (current mode IDs).
+            (
+                "\tcase 57:\n"
+                "\t\tout[0] = sweet_surface_port_in_task(fFB->fSurface, fTask);\n"
+                "\t\toutCount = 1;\n"
+                "\t\tIOLog(\"SWEET FB: sel57 default surface port -> %#llx\\n\",\n"
+                "\t\t    (unsigned long long)out[0]);\n"
+                "\t\tbreak;",
+                "\tcase 57:\n"
+                "\t\tout[0] = sweet_surface_port_in_task(fFB->fSurface, fTask);\n"
+                "\t\toutCount = 1;\n"
+                "\t\tIOLog(\"SWEET FB: sel57 default surface port -> %#llx\\n\",\n"
+                "\t\t    (unsigned long long)out[0]);\n"
+                "\t\tbreak;\n"
+                "\tcase 77:\n"
+                "\t\tout[0] = mach_absolute_time();\n"
+                "\t\toutCount = 1;\n"
+                "\t\tbreak;\n"
+                "\tcase 79:\n"
+                "\t\tif (args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {\n"
+                "\t\t\tbzero(args->structureOutput, args->structureOutputSize);\n"
+                "\t\t\tif (args->scalarInputCount >= 1 && args->scalarInput[0] == 0x40 &&\n"
+                "\t\t\t    args->structureOutputSize >= 12) {\n"
+                "\t\t\t\tuint32_t ids[2] = { 1u, 1u };\n"
+                "\t\t\t\tmemcpy((uint8_t *)args->structureOutput + 4, ids, sizeof(ids));\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t\tbreak;",
+            ),
+            (
+                "\tif (args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {\n"
+                "\t\tbzero(args->structureOutput, args->structureOutputSize);\n"
+                "\t}",
+                "\tif (selector != 79 && args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {\n"
+                "\t\tbzero(args->structureOutput, args->structureOutputSize);\n"
+                "\t}",
+            ),
             # Fuse full-screen 1:1 bootscan blit directly from GPU BGRA surface -> WC VRAM
             # (eliminating 8.3 MB fRgbScratch double-copy + 6.2 MB dcache clean on WC memory).
             (
