@@ -157,6 +157,72 @@ PATCHES = [
             ),
         ],
     ),
+    (
+        "bsd/kern/bsd_init.c",
+        [
+            (
+                "#include <sys/vnode_internal.h>\n",
+                "#include <sys/fcntl.h>\n#include <sys/vnode_internal.h>\n",
+            ),
+            (
+                "#if defined(SWEET)\n"
+                "\t{ extern void sweet_glram_mount(void); sweet_glram_mount(); }\n"
+                "#endif\n",
+                "#if defined(SWEET)\n"
+                "\t{ extern void sweet_glram_mount(void); sweet_glram_mount(); }\n"
+                "\t{\n"
+                "\t\textern boolean_t PE_parse_boot_argn(const char *, void *, int);\n"
+                "\t\textern int unlink1(vfs_context_t, vnode_t, user_addr_t, enum uio_seg, int);\n"
+                "\t\tint fixmig = 0;\n"
+                "\t\tif (PE_parse_boot_argn(\"sweetfixmig\", &fixmig, (int)sizeof(fixmig)) && fixmig != 0) {\n"
+                "\t\t\tstatic char mig_plist[] =\n"
+                "\t\t\t    \"<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n\"\n"
+                "\t\t\t    \"<!DOCTYPE plist PUBLIC \\\"-//Apple//DTD PLIST 1.0//EN\\\" \\\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\\\">\\n\"\n"
+                "\t\t\t    \"<plist version=\\\"1.0\\\">\\n\"\n"
+                "\t\t\t    \"<dict>\\n\"\n"
+                "\t\t\t    \"\\t<key>DMUserDataDisposition</key>\\n\"\n"
+                "\t\t\t    \"\\t<dict>\\n\"\n"
+                "\t\t\t    \"\\t\\t<key>SyntheticDidUpgrade</key>\\n\"\n"
+                "\t\t\t    \"\\t\\t<false/>\\n\"\n"
+                "\t\t\t    \"\\t\\t<key>buildVersion</key>\\n\"\n"
+                "\t\t\t    \"\\t\\t<string>20H392</string>\\n\"\n"
+                "\t\t\t    \"\\t</dict>\\n\"\n"
+                "\t\t\t    \"\\t<key>LastSystemVersion</key>\\n\"\n"
+                "\t\t\t    \"\\t<string>20H392</string>\\n\"\n"
+                "\t\t\t    \"</dict>\\n\"\n"
+                "\t\t\t    \"</plist>\\n\";\n"
+                "\t\t\tvfs_context_t ctx = vfs_context_kernel();\n"
+                "\t\t\tvnode_t vp = NULLVP;\n"
+                "\t\t\tint merr = vnode_open(\"/private/var/mobile/Library/Preferences/com.apple.migration.plist\",\n"
+                "\t\t\t    FWRITE | O_CREAT | O_TRUNC, 0600, 0, &vp, ctx);\n"
+                "\t\t\tif (merr == 0 && vp != NULLVP) {\n"
+                "\t\t\t\tint resid = 0;\n"
+                "\t\t\t\tmerr = vn_rdwr(UIO_WRITE, vp, (caddr_t)mig_plist,\n"
+                "\t\t\t\t    (int)(sizeof(mig_plist) - 1), 0, UIO_SYSSPACE, IO_SYNC,\n"
+                "\t\t\t\t    vfs_context_ucred(ctx), &resid, kernproc);\n"
+                "\t\t\t\tstruct vnode_attr va;\n"
+                "\t\t\t\tbzero(&va, sizeof(va));\n"
+                "\t\t\t\tVATTR_INIT(&va);\n"
+                "\t\t\t\tVATTR_SET(&va, va_uid, 501);\n"
+                "\t\t\t\tVATTR_SET(&va, va_gid, 501);\n"
+                "\t\t\t\tVATTR_SET(&va, va_mode, 0600);\n"
+                "\t\t\t\tint aerr = vnode_setattr(vp, &va, ctx);\n"
+                "\t\t\t\tint ferr = VNOP_FSYNC(vp, MNT_WAIT, ctx);\n"
+                "\t\t\t\t(void)vnode_close(vp, FWRITE, ctx);\n"
+                "\t\t\t\tstatic char mig_sentinel[] = \"/private/var/datamigrator/migrate\";\n"
+                "\t\t\t\tint uerr = unlink1(ctx, NULLVP,\n"
+                "\t\t\t\t    CAST_USER_ADDR_T(mig_sentinel), UIO_SYSSPACE, 0);\n"
+                "\t\t\t\tprintf(\"SWEET MIG: seeded com.apple.migration.plist err=%d resid=%d attr=%d fsync=%d unlink=%d\\n\",\n"
+                "\t\t\t\t    merr, resid, aerr, ferr, uerr);\n"
+                "\t\t\t} else {\n"
+                "\t\t\t\tprintf(\"SWEET MIG: vnode_open failed err=%d\\n\", merr);\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t}\n"
+                "#endif\n",
+            ),
+        ],
+    ),
 ]
 
 
