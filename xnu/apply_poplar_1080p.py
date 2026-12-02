@@ -200,6 +200,102 @@ PATCHES = [
                 "\t\tbzero(args->structureOutput, args->structureOutputSize);\n"
                 "\t}",
             ),
+            # Preserve fDirectMode under fBootScan so sweetfb_direct=1 can opt into
+            # zero-copy G8341 video-mode MDP VIG0 BGRA8888 scanout after boot.
+            (
+                "\t\tfDirectMode=0;\n"
+                "\t\tIOLog(\"SWEET FB: preserve RGB888 boot scan pa=%#llx stride=%u kick=%d\\n\",fPhys,fRowBytes,fKick);",
+                "\t\tIOLog(\"SWEET FB: preserve RGB888 boot scan pa=%#llx stride=%u kick=%d direct=%d\\n\",fPhys,fRowBytes,fKick,fDirectMode);",
+            ),
+            # 5-second microsecond profiler for vsync rate, swap rate, and present() duration.
+            (
+                "\tif (rec != NULL) {\n"
+                "\t\tfb->present(rec);\n"
+                "\t\tIOFreeData(rec, SWEET_FB_SWAP_REC_SIZE);\n"
+                "\t}",
+                "\tstatic uint64_t p_win, p_vsync, p_pres, p_sum_ns, p_max_ns, p_last_swaps;\n"
+                "\tp_vsync++;\n"
+                "\tif (rec != NULL) {\n"
+                "\t\tuint64_t t0 = mach_absolute_time();\n"
+                "\t\tfb->present(rec);\n"
+                "\t\tuint64_t dt_ns = 0;\n"
+                "\t\tabsolutetime_to_nanoseconds(mach_absolute_time() - t0, &dt_ns);\n"
+                "\t\tp_pres++;\n"
+                "\t\tp_sum_ns += dt_ns;\n"
+                "\t\tif (dt_ns > p_max_ns) p_max_ns = dt_ns;\n"
+                "\t\tIOFreeData(rec, SWEET_FB_SWAP_REC_SIZE);\n"
+                "\t}\n"
+                "\t{\n"
+                "\t\tuint64_t now2 = mach_absolute_time();\n"
+                "\t\tif (p_win == 0) {\n"
+                "\t\t\tp_win = now2;\n"
+                "\t\t\tp_last_swaps = sweet_fb_swap_count;\n"
+                "\t\t} else {\n"
+                "\t\t\tuint64_t span_ns = 0;\n"
+                "\t\t\tabsolutetime_to_nanoseconds(now2 - p_win, &span_ns);\n"
+                "\t\t\tif (span_ns >= 5000000000ull) {\n"
+                "\t\t\t\tuint64_t ds = sweet_fb_swap_count - p_last_swaps;\n"
+                "\t\t\t\tuint64_t avg_us = p_pres ? (p_sum_ns / p_pres / 1000ull) : 0;\n"
+                "\t\t\t\tIOLog(\"SWEET FB: prof 5s vsync=%llu swaps=%llu pres=%llu avg=%lluus max=%lluus direct=%d\\n\",\n"
+                "\t\t\t\t    (unsigned long long)p_vsync, (unsigned long long)ds,\n"
+                "\t\t\t\t    (unsigned long long)p_pres, (unsigned long long)avg_us,\n"
+                "\t\t\t\t    (unsigned long long)(p_max_ns / 1000ull), fb->fDirectMode);\n"
+                "\t\t\t\tp_win = now2;\n"
+                "\t\t\t\tp_last_swaps = sweet_fb_swap_count;\n"
+                "\t\t\t\tp_vsync = p_pres = p_sum_ns = p_max_ns = 0;\n"
+                "\t\t\t}\n"
+                "\t\t}\n"
+                "\t}",
+            ),
+            # Enable zero-copy G8341 video-mode MDP VIG0 directPresent for sweetfb_direct=1
+            # (accepts b3a8/w30r + preserves Sony op=0x80000000 + video-mode CTL flush only).
+            (
+                "\tif (fBootScan) return false;\n"
+                "\tif (fVig0 == NULL || fCtl0 == NULL || (fDirectMode != 1 && fDirectMode != 2) ||",
+                "\tif (fBootScan && fDirectMode != 1) return false;\n"
+                "\tif (fVig0 == NULL || fCtl0 == NULL || (fDirectMode != 1 && fDirectMode != 2) ||",
+            ),
+            (
+                "\tif (full && s->scanoutPhys && s->bytesPerElement == 4 && s->planeCount <= 1 &&\n"
+                "\t    s->elementWidth == 1 && s->elementHeight == 1 && s->memory &&\n"
+                "\t    (s->pixelFormat == SWEET_FB_FORMAT_BGRA || s->pixelFormat == 0x52474241u) &&",
+                "\tbool is_b3a8_d = (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x77333072u);\n"
+                "\tif (full && s->scanoutPhys && s->bytesPerElement == 4 && (s->planeCount <= 1 || is_b3a8_d) &&\n"
+                "\t    s->elementWidth == 1 && s->elementHeight == 1 && s->memory &&\n"
+                "\t    (s->pixelFormat == SWEET_FB_FORMAT_BGRA || is_b3a8_d || s->pixelFormat == 0x52474241u) &&",
+            ),
+            (
+                "\t\t\t} else if (s->pixelFormat == SWEET_FB_FORMAT_BGRA && fXform == 0) {\n"
+                "\t\t\t\tuint32_t ox = (s->width - fWidth) / 2, oy = (s->height - fHeight) / 2;\n"
+                "\t\t\t\tuint64_t pa = base + (uint64_t)oy * s->bytesPerRow + (uint64_t)ox * 4;\n"
+                "\t\t\t\tif (!(pa & 15)) { scanFrom(pa, s->bytesPerRow); ok = true; }\n"
+                "\t\t\t}",
+                "\t\t\t} else if ((s->pixelFormat == SWEET_FB_FORMAT_BGRA || is_b3a8_d) && fXform == 0) {\n"
+                "\t\t\t\tuint32_t ox = (s->width - fWidth) / 2, oy = (s->height - fHeight) / 2;\n"
+                "\t\t\t\tuint64_t pa = base + (uint64_t)oy * s->bytesPerRow + (uint64_t)ox * 4;\n"
+                "\t\t\t\tif (!(pa & 15)) {\n"
+                "\t\t\t\t\tif (fBootScan) {\n"
+                "\t\t\t\t\t\tfVig0[0x00 / 4] = fVig0[0x04 / 4] = (fHeight << 16) | fWidth;\n"
+                "\t\t\t\t\t\tfVig0[0x08 / 4] = 0;\n"
+                "\t\t\t\t\t\tfVig0[0x0c / 4] = (fHeight << 16) | fWidth;\n"
+                "\t\t\t\t\t\tfVig0[0x10 / 4] = 0;\n"
+                "\t\t\t\t\t\tfVig0[0x14 / 4] = (uint32_t)pa;\n"
+                "\t\t\t\t\t\tfVig0[0x24 / 4] = s->bytesPerRow;\n"
+                "\t\t\t\t\t\tfVig0[0x30 / 4] = 0x236ffu;\n"
+                "\t\t\t\t\t\tfVig0[0x34 / 4] = 0x03020001u;\n"
+                "\t\t\t\t\t\tfVig0[0x38 / 4] = 0x80000000u;\n"
+                "\t\t\t\t\t\t__asm__ volatile(\"dsb sy\" ::: \"memory\");\n"
+                "\t\t\t\t\t\tfCtl0[0x18 / 4] = 0x20001u;\n"
+                "\t\t\t\t\t\tIOLockLock(fScanLock);\n"
+                "\t\t\t\t\t\tfScanPhys = pa; fScanStride = s->bytesPerRow; fScanScaled = false;\n"
+                "\t\t\t\t\t\tIOLockUnlock(fScanLock);\n"
+                "\t\t\t\t\t} else {\n"
+                "\t\t\t\t\t\tscanFrom(pa, s->bytesPerRow);\n"
+                "\t\t\t\t\t}\n"
+                "\t\t\t\t\tok = true;\n"
+                "\t\t\t\t}\n"
+                "\t\t\t}",
+            ),
             # Fuse full-screen 1:1 bootscan blit directly from GPU BGRA surface -> WC VRAM
             # (eliminating 8.3 MB fRgbScratch double-copy + 6.2 MB dcache clean on WC memory).
             (
