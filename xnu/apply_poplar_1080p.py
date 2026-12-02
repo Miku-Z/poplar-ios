@@ -125,27 +125,59 @@ PATCHES = [
     (
         "iokit/Kernel/arm/SweetSurface.cpp",
         [
-            # On 1080x1920 @3x with GLES (sweetgl), backboardd/CoreAnimation requests
+            # On 1080x1920 with GLES (sweetgl), backboardd/CoreAnimation requests
             # lossless-compressed ('b3a8', 2 planes) and 10-bit wide-color ('w30r')
-            # swapchain surfaces that neither Freedreno (sweetgl) nor SweetFramebuffer
-            # support, leaving the panel black with 0 blits. Reject them at creation
-            # time so CoreAnimation falls back cleanly to uncompressed 8-bit BGRA.
+            # swapchain surfaces and does NOT fall back when IOSurfaceCreate fails.
+            # Downgrade those display formats to linear single-plane 8-bit 'BGRA'
+            # so both Freedreno (sweetgl) and SweetFramebuffer scanout accept them.
             (
                 "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
-                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);",
+                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);\n"
+                "\ts->offset = sweet_dict_u32(props, \"IOSurfaceOffset\", 0);\n"
+                "\tif (s->width > SWEET_SURFACE_MAX_DIM || s->height > SWEET_SURFACE_MAX_DIM ||\n"
+                "\t    s->bytesPerElement > 64 || s->elementWidth == 0 || s->elementHeight == 0) {\n"
+                "\t\treturn kIOReturnBadArgument;\n"
+                "\t}\n"
+                "\ts->bytesPerRow = sweet_dict_u32(props, \"IOSurfaceBytesPerRow\",\n"
+                "\t    sweet_row_bytes(s->width, s->elementWidth, s->bytesPerElement));\n"
+                "\tif (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {\n"
+                "\t\treturn kIOReturnBadArgument;\n"
+                "\t}\n"
+                "\tend = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);\n"
+                "\n"
+                "\tOSArray *planes = OSDynamicCast(OSArray, props->getObject(\"IOSurfacePlaneInfo\"));",
                 "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
-                "\tif (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x62346138u ||\n"
+                "\tbool downgrade_bgra = (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x62346138u ||\n"
                 "\t    s->pixelFormat == 0x62366138u || s->pixelFormat == 0x26383838u ||\n"
                 "\t    s->pixelFormat == 0x26383861u || s->pixelFormat == 0x26383872u ||\n"
                 "\t    s->pixelFormat == 0x77333072u || s->pixelFormat == 0x77343061u ||\n"
                 "\t    s->pixelFormat == 0x77333062u || s->pixelFormat == 0x26333072u ||\n"
                 "\t    s->pixelFormat == 0x26343061u || s->pixelFormat == 0x62333072u ||\n"
-                "\t    s->pixelFormat == 0x62343061u) {\n"
-                "\t\tIOLog(\"SWEET SURF: reject compressed/wide fmt %#x (%ux%u)\\n\",\n"
+                "\t    s->pixelFormat == 0x62343061u);\n"
+                "\tif (downgrade_bgra) {\n"
+                "\t\tIOLog(\"SWEET SURF: downgrade fmt %#x -> BGRA (%ux%u)\\n\",\n"
                 "\t\t    s->pixelFormat, s->width, s->height);\n"
-                "\t\treturn kIOReturnUnsupported;\n"
+                "\t\ts->pixelFormat = 0x42475241u;\n"
+                "\t\ts->bytesPerElement = 4;\n"
+                "\t\ts->elementWidth = 1;\n"
+                "\t\ts->elementHeight = 1;\n"
                 "\t}\n"
-                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);",
+                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);\n"
+                "\ts->offset = sweet_dict_u32(props, \"IOSurfaceOffset\", 0);\n"
+                "\tif (s->width > SWEET_SURFACE_MAX_DIM || s->height > SWEET_SURFACE_MAX_DIM ||\n"
+                "\t    s->bytesPerElement > 64 || s->elementWidth == 0 || s->elementHeight == 0) {\n"
+                "\t\treturn kIOReturnBadArgument;\n"
+                "\t}\n"
+                "\ts->bytesPerRow = downgrade_bgra\n"
+                "\t    ? sweet_row_bytes(s->width, 1, 4)\n"
+                "\t    : sweet_dict_u32(props, \"IOSurfaceBytesPerRow\",\n"
+                "\t          sweet_row_bytes(s->width, s->elementWidth, s->bytesPerElement));\n"
+                "\tif (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {\n"
+                "\t\treturn kIOReturnBadArgument;\n"
+                "\t}\n"
+                "\tend = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);\n"
+                "\n"
+                "\tOSArray *planes = downgrade_bgra ? NULL : OSDynamicCast(OSArray, props->getObject(\"IOSurfacePlaneInfo\"));",
             ),
         ],
     ),
