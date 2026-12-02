@@ -123,6 +123,33 @@ PATCHES = [
         ],
     ),
     (
+        "iokit/Kernel/arm/SweetSurface.cpp",
+        [
+            # On 1080x1920 @3x with GLES (sweetgl), backboardd/CoreAnimation requests
+            # lossless-compressed ('b3a8', 2 planes) and 10-bit wide-color ('w30r')
+            # swapchain surfaces that neither Freedreno (sweetgl) nor SweetFramebuffer
+            # support, leaving the panel black with 0 blits. Reject them at creation
+            # time so CoreAnimation falls back cleanly to uncompressed 8-bit BGRA.
+            (
+                "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
+                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);",
+                "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
+                "\tif (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x62346138u ||\n"
+                "\t    s->pixelFormat == 0x62366138u || s->pixelFormat == 0x26383838u ||\n"
+                "\t    s->pixelFormat == 0x26383861u || s->pixelFormat == 0x26383872u ||\n"
+                "\t    s->pixelFormat == 0x77333072u || s->pixelFormat == 0x77343061u ||\n"
+                "\t    s->pixelFormat == 0x77333062u || s->pixelFormat == 0x26333072u ||\n"
+                "\t    s->pixelFormat == 0x26343061u || s->pixelFormat == 0x62333072u ||\n"
+                "\t    s->pixelFormat == 0x62343061u) {\n"
+                "\t\tIOLog(\"SWEET SURF: reject compressed/wide fmt %#x (%ux%u)\\n\",\n"
+                "\t\t    s->pixelFormat, s->width, s->height);\n"
+                "\t\treturn kIOReturnUnsupported;\n"
+                "\t}\n"
+                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);",
+            ),
+        ],
+    ),
+    (
         "iokit/Kernel/IOUserServer.cpp",
         [
             # lilac-current.patch includes 0090 (Xcode 26 iig-440 IORPC.kernelContent).
