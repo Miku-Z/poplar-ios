@@ -128,6 +128,11 @@ PATCHES = [
                 "\tbool directPacked = false;\n",
             ),
             (
+                "\t\tif (!src || !s->memory || s->bytesPerElement != 4 || s->planeCount > 1 ||",
+                "\t\tbool is_b3a8 = (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x77333072u);\n"
+                "\t\tif (!src || !s->memory || s->bytesPerElement != 4 || (s->planeCount > 1 && !is_b3a8) ||",
+            ),
+            (
                 "\t\tif (s->pixelFormat == SWEET_FB_FORMAT_BGRA || rgba || s->pixelFormat == 0) {\n"
                 "\t\t\twrote |= sweet_fb_blit((const uint8_t *)(src + s->offset), s->width, s->height,\n"
                 "\t\t\t    s->bytesPerRow, rgba, fBootScan ? fRgbScratch : (uint8_t *)fPixels, fWidth, fHeight, fBootScan ? fSurfRowBytes : fRowBytes,\n"
@@ -146,7 +151,7 @@ PATCHES = [
                 "\t\tflush_dcache64((addr64_t)fPixels, (unsigned)((uint64_t)fHeight * fRowBytes), FALSE);\n"
                 "\t\tscanFrom(fBootSrc, fBootStride);\n"
                 "\t}",
-                "\t\tif (s->pixelFormat == SWEET_FB_FORMAT_BGRA || rgba || s->pixelFormat == 0) {\n"
+                "\t\tif (s->pixelFormat == SWEET_FB_FORMAT_BGRA || is_b3a8 || rgba || s->pixelFormat == 0) {\n"
                 "\t\t\tif (fBootScan && !rgba && fXform == 0 &&\n"
                 "\t\t\t    sr.x == 0 && sr.y == 0 && (uint32_t)sr.w == fWidth && (uint32_t)sr.h == fHeight &&\n"
                 "\t\t\t    dr.x == 0 && dr.y == 0 && (uint32_t)dr.w == fWidth && (uint32_t)dr.h == fHeight) {\n"
@@ -209,62 +214,9 @@ PATCHES = [
     (
         "iokit/Kernel/arm/SweetSurface.cpp",
         [
-            # On 1080x1920 with GLES (sweetgl), backboardd/CoreAnimation requests
-            # lossless-compressed ('b3a8', 2 planes) and 10-bit wide-color ('w30r')
-            # swapchain surfaces and does NOT fall back when IOSurfaceCreate fails.
-            # Downgrade those display formats to linear single-plane 8-bit 'BGRA'
-            # so both Freedreno (sweetgl) and SweetFramebuffer scanout accept them.
-            (
-                "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
-                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);\n"
-                "\ts->offset = sweet_dict_u32(props, \"IOSurfaceOffset\", 0);\n"
-                "\tif (s->width > SWEET_SURFACE_MAX_DIM || s->height > SWEET_SURFACE_MAX_DIM ||\n"
-                "\t    s->bytesPerElement > 64 || s->elementWidth == 0 || s->elementHeight == 0) {\n"
-                "\t\treturn kIOReturnBadArgument;\n"
-                "\t}\n"
-                "\ts->bytesPerRow = sweet_dict_u32(props, \"IOSurfaceBytesPerRow\",\n"
-                "\t    sweet_row_bytes(s->width, s->elementWidth, s->bytesPerElement));\n"
-                "\tif (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {\n"
-                "\t\treturn kIOReturnBadArgument;\n"
-                "\t}\n"
-                "\tend = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);\n"
-                "\n"
-                "\tOSArray *planes = OSDynamicCast(OSArray, props->getObject(\"IOSurfacePlaneInfo\"));",
-                "\ts->pixelFormat = sweet_dict_u32(props, \"IOSurfacePixelFormat\", 0);\n"
-                "\tbool downgrade_bgra = (s->pixelFormat == 0x62336138u || s->pixelFormat == 0x62346138u ||\n"
-                "\t    s->pixelFormat == 0x62366138u || s->pixelFormat == 0x26383838u ||\n"
-                "\t    s->pixelFormat == 0x26383861u || s->pixelFormat == 0x26383872u ||\n"
-                "\t    s->pixelFormat == 0x77333072u || s->pixelFormat == 0x77343061u ||\n"
-                "\t    s->pixelFormat == 0x77333062u || s->pixelFormat == 0x26333072u ||\n"
-                "\t    s->pixelFormat == 0x26343061u || s->pixelFormat == 0x62333072u ||\n"
-                "\t    s->pixelFormat == 0x62343061u);\n"
-                "\tif (downgrade_bgra) {\n"
-                "\t\tstatic uint32_t downgrade_logged;\n"
-                "\t\tif (downgrade_logged++ < 8)\n"
-                "\t\t\tIOLog(\"SWEET SURF: downgrade fmt %#x -> BGRA (%ux%u)\\n\",\n"
-                "\t\t\t    s->pixelFormat, s->width, s->height);\n"
-                "\t\ts->pixelFormat = 0x42475241u;\n"
-                "\t\ts->bytesPerElement = 4;\n"
-                "\t\ts->elementWidth = 1;\n"
-                "\t\ts->elementHeight = 1;\n"
-                "\t}\n"
-                "\ts->cacheMode = sweet_dict_u32(props, \"IOSurfaceCacheMode\", 0);\n"
-                "\ts->offset = sweet_dict_u32(props, \"IOSurfaceOffset\", 0);\n"
-                "\tif (s->width > SWEET_SURFACE_MAX_DIM || s->height > SWEET_SURFACE_MAX_DIM ||\n"
-                "\t    s->bytesPerElement > 64 || s->elementWidth == 0 || s->elementHeight == 0) {\n"
-                "\t\treturn kIOReturnBadArgument;\n"
-                "\t}\n"
-                "\ts->bytesPerRow = downgrade_bgra\n"
-                "\t    ? sweet_row_bytes(s->width, 1, 4)\n"
-                "\t    : sweet_dict_u32(props, \"IOSurfaceBytesPerRow\",\n"
-                "\t          sweet_row_bytes(s->width, s->elementWidth, s->bytesPerElement));\n"
-                "\tif (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {\n"
-                "\t\treturn kIOReturnBadArgument;\n"
-                "\t}\n"
-                "\tend = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);\n"
-                "\n"
-                "\tOSArray *planes = downgrade_bgra ? NULL : OSDynamicCast(OSArray, props->getObject(\"IOSurfacePlaneInfo\"));",
-            ),
+            # Keep b3a8/w30r metadata untouched so backboardd's swapchain pool reuses
+            # 2-3 surfaces instead of thrashing 77x/12s (sweetgl + SweetFramebuffer
+            # now accept b3a8/w30r natively as linear BGRA8).
             # Silence 2,000+ lines/sec IOLog serial storm from hot backboardd sel6 / create failures.
             (
                 "\tif (ret != kIOReturnSuccess || sweet_surface_creates_logged < 64) {",
