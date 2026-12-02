@@ -92,6 +92,21 @@ jobs:
           es = es.replace(old_multi, new_multi, 1)
           eagl.write_text(es)
           print("Patched eagl.c to accept b3a8/w30r natively as linear BGRA8 (zero swapchain thrashing)")
+
+          so = Path("base-lilac/gpu/sweetgl/surface_observe.c")
+          sos = so.read_text()
+          old_int = (
+              "INTERPOSE(observe_create, IOSurfaceCreate);\n"
+              "INTERPOSE(observe_client, IOSurfaceClientCreate);\n"
+              "INTERPOSE(observe_child, IOSurfaceClientCreateChild);\n"
+          )
+          assert sos.count(old_int) == 1, "missing INTERPOSE block in surface_observe.c"
+          sos = sos.replace(old_int, "/* Disabled for production FPS: avoids 16MB FNV-hash copy per surface */\n", 1)
+          old_ctor = "__attribute__((constructor)) static void install_observer(void)\n{"
+          assert sos.count(old_ctor) == 1, "missing install_observer in surface_observe.c"
+          sos = sos.replace(old_ctor, old_ctor + "\n    return;", 1)
+          so.write_text(sos)
+          print("Disabled surface_observe.c 16MB FNV-hash observer for production FPS")
           PY
 
       - name: Build Mesa 24.3.4 Freedreno FD540 GLES
